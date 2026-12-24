@@ -51,19 +51,23 @@ function setModelBusy(value) {
   installButton.disabled = value;
   removeButton.disabled = value;
 }
+function initializeModel() {
+  if (modelBusy || ready) return;
+  setModelBusy(true);
+  setProgress(null);
+  setStatus('Loading the saved model…');
+  worker.postMessage({
+    type: 'init', modelBaseUrl: MODEL_BASE_URL, forceCPU: false,
+    confirmDownload: false, lowMemory: false, probeBytes: 0
+  });
+}
 function startModelDownload() {
   if (modelBusy || ready) return;
   const accepted = window.confirm(
     'Download the Haitham TTS model to this device?\n\nApproximately 1.24 GiB (about 1.33 GB) will be downloaded and stored locally. This is a one-time download unless you remove it or the browser clears site storage.'
   );
   if (!accepted) return;
-  setModelBusy(true);
-  setProgress(null);
-  setStatus('Starting model download…');
-  worker.postMessage({
-    type: 'init', modelBaseUrl: MODEL_BASE_URL, forceCPU: false,
-    confirmDownload: false, lowMemory: false, probeBytes: 0
-  });
+  initializeModel();
 }
 installButton.addEventListener('click', startModelDownload);
 removeButton.addEventListener('click', () => {
@@ -88,6 +92,19 @@ generateButton.addEventListener('click', () => {
   });
 });
 worker.onmessage = ({ data: msg }) => {
+  if (msg.type === 'model-status') {
+    if (msg.complete) {
+      installButton.hidden = true;
+      setStatus('Saved model found. Loading automatically…');
+      initializeModel();
+    } else {
+      installButton.hidden = false;
+      installButton.hidden = true;
+setStatus('Checking for a saved model…');
+worker.postMessage({ type: 'check-model', modelBaseUrl: MODEL_BASE_URL });
+    }
+    return;
+  }
   if (msg.type === 'progress') {
     setStatus(msg.detail || msg.phase || 'Working…');
     if (msg.totalBytes && msg.loadedBytes != null) setProgress(msg.loadedBytes / msg.totalBytes * 100);
