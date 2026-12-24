@@ -1008,9 +1008,10 @@ async function checkStoredModel(modelBaseUrl) {
       inspectFile(cache, `${base}/haitham-omnivoice.bin`),
       inspectFile(cache, `${base}/engine/decoder-f32.bin`),
     ]);
-    const tokenizerCache = await caches.open(TOKENIZER_CACHE);
-    const tokenizerStored = !!(await tokenizerCache.match(`${base}/tokenizer.json`));
-    return modelFiles.every(file => file.complete) && tokenizerStored;
+    // The large weights determine whether the model is already installed.
+    // The small tokenizer/config/prompt can be fetched automatically during init;
+    // their cache may be evicted independently without losing the model weights.
+    return modelFiles.every(file => file.complete);
   } catch (err) {
     console.warn('[model-check] Could not inspect saved model:', err);
     return false;
