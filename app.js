@@ -99,9 +99,7 @@ worker.onmessage = ({ data: msg }) => {
       initializeModel();
     } else {
       installButton.hidden = false;
-      installButton.hidden = true;
-setStatus('Checking for a saved model…');
-worker.postMessage({ type: 'check-model', modelBaseUrl: MODEL_BASE_URL });
+      setStatus('Model not downloaded. Click “Download model” when you are ready.');
     }
     return;
   }
@@ -145,7 +143,9 @@ worker.onerror = (event) => {
   setGenerating(false); setModelBusy(false); finishProgress();
   setStatus('Worker error: ' + (event.message || 'Could not start the speech engine.'));
 };
-setStatus('Model not downloaded. Click “Download model” when you are ready.');
+installButton.hidden = true;
+setStatus('Checking for a saved model…');
+worker.postMessage({ type: 'check-model', modelBaseUrl: MODEL_BASE_URL });
 window.addEventListener('beforeunload', () => {
   worker.terminate();
   if (audioUrl) URL.revokeObjectURL(audioUrl);
