@@ -3,6 +3,8 @@ const worker = new Worker('./workers/tts-worker.js', { type: 'module' });
 const $ = (id) => document.getElementById(id);
 const textInput = $('text');
 const generateButton = $('generate');
+const installButton = $('install-model');
+const removeButton = $('remove-model');
 const status = $('status');
 const progress = $('progress');
 const audio = $('audio');
@@ -12,6 +14,7 @@ const speedLabel = $('speed-label');
 const quality = $('quality');
 let ready = false;
 let generating = false;
+let modelBusy = false;
 let audioUrl = null;
 
 function setStatus(message) { status.textContent = message; }
@@ -43,6 +46,33 @@ function setGenerating(value) {
   generateButton.disabled = !ready && !value;
   textInput.disabled = value;
 }
+function setModelBusy(value) {
+  modelBusy = value;
+  installButton.disabled = value;
+  removeButton.disabled = value;
+}
+function startModelDownload() {
+  if (modelBusy || ready) return;
+  const accepted = window.confirm(
+    'Download the Haitham TTS model to this device?\n\nApproximately 1.25 GiB (about 1.34 GB) will be downloaded and stored locally. This is a one-time download unless you remove it or the browser clears site storage.'
+  );
+  if (!accepted) return;
+  setModelBusy(true);
+  setProgress(null);
+  setStatus('Starting model download…');
+  worker.postMessage({
+    type: 'init', modelBaseUrl: MODEL_BASE_URL, forceCPU: false,
+    confirmDownload: false, lowMemory: false, probeBytes: 0
+  });
+}
+installButton.addEventListener('click', startModelDownload);
+removeButton.addEventListener('click', () => {
+  if (modelBusy || generating) return;
+  if (!window.confirm('Remove the downloaded Haitham model and its cached files from this browser?')) return;
+  setModelBusy(true);
+  setStatus('Removing downloaded model files…');
+  worker.postMessage({ type: 'delete-model' });
+});
 speed.addEventListener('input', () => { speedLabel.textContent = Number(speed.value).toFixed(2) + '×'; });
 generateButton.addEventListener('click', () => {
   if (generating) { worker.postMessage({ type: 'cancel' }); setStatus('Cancelling…'); return; }
@@ -64,7 +94,8 @@ worker.onmessage = ({ data: msg }) => {
     return;
   }
   if (msg.type === 'ready') {
-    ready = true; generateButton.disabled = false; finishProgress();
+    ready = true; setModelBusy(false); installButton.hidden = true;
+    generateButton.disabled = false; finishProgress();
     setStatus('Ready. Haitham voice loaded on WebGPU.');
     return;
   }
@@ -81,20 +112,23 @@ worker.onmessage = ({ data: msg }) => {
     setGenerating(false); finishProgress(); setStatus('Generation cancelled.');
     return;
   }
+  if (msg.type === 'model-deleted') {
+    ready = false; setModelBusy(false); generateButton.disabled = true;
+    installButton.hidden = false; finishProgress();
+    setStatus('Downloaded model files removed from this browser.');
+    return;
+  }
   if (msg.type === 'error') {
-    setGenerating(false); finishProgress();
+    setGenerating(false); setModelBusy(false); finishProgress();
     setStatus((msg.code === 'no-engine' ? 'WebGPU is unavailable: ' : 'Error: ') + msg.message);
     return;
   }
 };
 worker.onerror = (event) => {
-  setGenerating(false); finishProgress(); setStatus('Worker error: ' + (event.message || 'Could not start the speech engine.'));
+  setGenerating(false); setModelBusy(false); finishProgress();
+  setStatus('Worker error: ' + (event.message || 'Could not start the speech engine.'));
 };
-setStatus('Loading Haitham model and WebGPU engine…');
-worker.postMessage({
-  type: 'init', modelBaseUrl: MODEL_BASE_URL, forceCPU: false,
-  confirmDownload: false, lowMemory: false, probeBytes: 0
-});
+setStatus('Model not downloaded. Click “Download model” when you are ready.');
 window.addEventListener('beforeunload', () => {
   worker.terminate();
   if (audioUrl) URL.revokeObjectURL(audioUrl);
