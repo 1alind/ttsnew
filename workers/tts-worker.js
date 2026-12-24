@@ -10,7 +10,7 @@ import { trimAndFade, peakAbs } from '../audio-postprocess.js?v=3';
 import { timeStretch } from '../time-stretch.js';
 import { GpuPostProcessor } from './gpu-postprocess.js?v=2';
 import { unmaskSchedule } from './unmask-schedule.js?v=2';
-import { inspectFile, loadFile, openDiskFile, diskHasFiles } from './model-files.js?v=5';
+import { inspectFile, loadFile, openDiskFile, diskHasFiles, clearDisk } from './model-files.js?v=5';
 import { voicePitch, refInfoKey, genderInstruct } from './voice-pitch.js';
 import { OmniVoiceEngine, httpSource } from './engine/omnivoice-engine.js';
 import { AudioDecoder } from './engine/audio-decoder.js';
