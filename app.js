@@ -1,5 +1,5 @@
 const MODEL_BASE_URL = 'https://huggingface.co/nobies/haitham-vocoloco/resolve/main';
-const worker = new Worker('./workers/tts-worker.js', { type: 'module' });
+const worker = new Worker('./workers/tts-worker.js?v=4', { type: 'module' });
 const $ = (id) => document.getElementById(id);
 const textInput = $('text');
 const generateButton = $('generate');
