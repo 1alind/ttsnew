@@ -1003,7 +1003,7 @@ let jobQueue = Promise.resolve();
 async function checkStoredModel(modelBaseUrl) {
   try {
     const cache = await caches.open(CACHE_NAME);
-    const base = modelBaseUrl.replace(/\\/$/, '');
+    const base = modelBaseUrl.endsWith('/') ? modelBaseUrl.slice(0, -1) : modelBaseUrl;
     const modelFiles = await Promise.all([
       inspectFile(cache, `${base}/haitham-omnivoice.bin`),
       inspectFile(cache, `${base}/engine/decoder-f32.bin`),
