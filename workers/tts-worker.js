@@ -615,7 +615,7 @@ async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, l
     // This build is WebGPU-only. No CPU or ONNX fallback.
     const adapter = forceCPU ? null : await engineAdapter();
     if (!adapter) {
-      postMessage({ type: 'error', code: 'no-engine', message: "This browser can't run the voice model on a phone or tablet: it needs WebGPU with 16-bit floats (iOS or iPadOS 26 in any browser, or Chrome 121 or newer on Android)." });
+      postMessage({ type: 'error', code: 'no-engine', message: "This browser cannot run this build. It requires WebGPU with shader-f16 support." });
       return;
     }
     // On the device only: a phone that can't hold the model hears so before being asked to download it
