@@ -34,7 +34,7 @@ audio{width:100%;margin-top:14px}a{display:inline-block;margin-top:14px;color:#6
     <div><label for="quality">Generation quality</label><select id="quality"><option value="16">Fast</option><option value="20" selected>High</option><option value="32">Best</option></select></div>
     <div><div class="speedline"><label for="speed">Speed</label><span id="speed-label">1.00×</span></div><input id="speed" type="range" min="0.75" max="1.25" step="0.05" value="1"></div>
   </div>
-  <button id="install-model" type="button">Download model (about 1.24 GiB)</button>
+  <button id="install-model" type="button" hidden>Download model (about 1.24 GiB)</button>
   <button id="generate" disabled>Generate speech</button>
   <progress id="progress" hidden></progress>
   <p id="status" role="status" aria-live="polite">Starting…</p>
@@ -46,6 +46,6 @@ audio{width:100%;margin-top:14px}a{display:inline-block;margin-top:14px;color:#6
     <button id="remove-model" type="button">Remove downloaded model</button>
   </details>
 </main>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=4"></script>
 </body>
 </html>
