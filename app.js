@@ -54,7 +54,7 @@ function setModelBusy(value) {
 function startModelDownload() {
   if (modelBusy || ready) return;
   const accepted = window.confirm(
-    'Download the Haitham TTS model to this device?\n\nApproximately 1.25 GiB (about 1.34 GB) will be downloaded and stored locally. This is a one-time download unless you remove it or the browser clears site storage.'
+    'Download the Haitham TTS model to this device?\n\nApproximately 1.24 GiB (about 1.33 GB) will be downloaded and stored locally. This is a one-time download unless you remove it or the browser clears site storage.'
   );
   if (!accepted) return;
   setModelBusy(true);
