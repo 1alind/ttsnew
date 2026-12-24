@@ -46,15 +46,41 @@ a{display:inline-block;margin-top:12px;color:#66e1ba;font-weight:700;text-decora
 .storage-tools{margin-top:18px;border-top:1px solid #2b353c;padding-top:12px}
 .storage-tools summary{width:max-content;color:#91a0a6;font-size:12px;cursor:pointer;user-select:none;padding:6px 0}
 .storage-tools button{margin-top:10px}
+
+/* Responsive layout and touch controls */
+html{width:100%;min-width:0;overflow-x:hidden}
+body{width:100%;min-width:0;min-height:100vh;min-height:100svh;overflow-x:hidden}
+main{min-width:0;max-width:100%;overflow-wrap:anywhere}
+textarea,select,input,button,a,audio,progress{max-width:100%}
+input[type="range"]{display:block;width:100%;height:40px;padding:0;border:0;background:transparent;accent-color:#59d8ae;touch-action:pan-y}
+textarea{display:block;width:100%;min-width:0}
+.settings>div{min-width:0}
+#status,.note,.warning,.history-text{overflow-wrap:anywhere;word-break:normal}
+.history-actions button{flex:1 1 82px}
+.storage-tools button{display:block;width:100%;max-width:320px}
+
 @media(max-width:560px){
- body{padding:10px;padding-bottom:max(18px,env(safe-area-inset-bottom))}
- main{border-radius:17px;padding:19px 16px}
+ body{padding:10px max(10px,env(safe-area-inset-left));padding-bottom:max(18px,env(safe-area-inset-bottom))}
+ main{width:100%;border-radius:17px;padding:clamp(16px,4.5vw,22px) clamp(13px,4vw,18px)}
  .settings{grid-template-columns:1fr;gap:2px}
  textarea{min-height:150px;font-size:16px}
  select,input{min-height:46px;font-size:16px}
- button{min-height:48px}
+ button{min-height:48px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+ .history-actions button{flex:1 1 76px}
  .history-head{align-items:flex-start}
 }
+
+@media(max-width:360px){
+ body{padding-left:8px;padding-right:8px}
+ main{padding:15px 12px;border-radius:14px}
+ h1{font-size:26px}
+ .history-head{flex-wrap:wrap;gap:6px}
+ .history-count{white-space:normal}
+ .warning{padding:8px;font-size:10px;gap:6px}
+ .history-actions{gap:6px}
+ .history-actions button{flex:1 1 68px;padding:8px 6px;font-size:11px}
+}
+
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
 </style>
 </head>
