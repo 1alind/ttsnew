@@ -618,6 +618,14 @@ async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, l
       postMessage({ type: 'error', code: 'no-engine', message: "This browser cannot run this build. It requires WebGPU with shader-f16 support." });
       return;
     }
+    // Ask the browser to protect this origin's model files from automatic storage eviction.
+    // This does not delete or download anything; browsers may deny the request.
+    try {
+      const persisted = await navigator.storage?.persist?.();
+      postMessage({ type: 'storage-persistence', persisted: !!persisted });
+    } catch {
+      postMessage({ type: 'storage-persistence', persisted: false });
+    }
     // On the device only: a phone that can't hold the model hears so before being asked to download it
     if (adapter && probeBytes) {
       postMessage({ type: 'progress', stage: 'loading', phase: 'memory', detail: 'Checking memory...' });
@@ -1008,10 +1016,9 @@ async function checkStoredModel(modelBaseUrl) {
       inspectFile(cache, `${base}/haitham-omnivoice.bin`),
       inspectFile(cache, `${base}/engine/decoder-f32.bin`),
     ]);
-    // The large weights determine whether the model is already installed.
-    // The small tokenizer/config/prompt can be fetched automatically during init;
-    // their cache may be evicted independently without losing the model weights.
-    return modelFiles.every(file => file.complete);
+    const tokenizerCache = await caches.open(TOKENIZER_CACHE);
+    const tokenizerStored = !!(await tokenizerCache.match(`${base}/tokenizer.json`));
+    return modelFiles.every(file => file.complete) && tokenizerStored;
   } catch (err) {
     console.warn('[model-check] Could not inspect saved model:', err);
     return false;
