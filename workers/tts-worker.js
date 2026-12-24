@@ -19,7 +19,9 @@ import { Qwen2Tokenizer } from './engine/qwen2-tokenizer.js';
 
 // The engine's files, next to the ONNX models: main model (f16 weights), decoder
 // and voice encoder (f32), each a .json manifest and a .bin with the weights
-const ENGINE_FILES = { main: 'engine/omnivoice-f16', decoder: 'engine/decoder-f32', encoder: 'engine/encoder-f32' };
+const ENGINE_FILES = { main: 'haitham-omnivoice', decoder: 'engine/decoder-f32', encoder: 'engine/encoder-f32' };
+const FIXED_REF_TEXT = 'nations throughout history were believing in the Creator.';
+let fixedVoiceTokens = null;
 let engine = null;       // main model on the engine (OmniVoiceEngine)
 let enginePlan = null;   // its plan for the current generation (enginePasses)
 let engineDevice = null;
@@ -610,9 +612,9 @@ async function probeMemory(bytes) {
 async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, lowMemory: lm = false, probeBytes = 0 }) {
   lowMemory = lm;
   try {
-    // forceCPU: ?cpu on the page URL runs the WebAssembly fallback
+    // This build is WebGPU-only. No CPU or ONNX fallback.
     const adapter = forceCPU ? null : await engineAdapter();
-    if (!adapter && lowMemory) {
+    if (!adapter) {
       postMessage({ type: 'error', code: 'no-engine', message: "This browser can't run the voice model on a phone or tablet: it needs WebGPU with 16-bit floats (iOS or iPadOS 26 in any browser, or Chrome 121 or newer on Android)." });
       return;
     }
@@ -632,7 +634,14 @@ async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, l
     }
 
     postMessage({ type: 'progress', stage: 'loading', phase: 'config', detail: 'Loading config...' });
-    config = await withTimeout(fetch(`${modelBaseUrl}/omnivoice-config.json`).then((r) => r.json()), 60e3, 'Loading the model config');
+    config = await withTimeout(fetch(`${modelBaseUrl}/omnivoice-config.json`).then((r) => { if (!r.ok) throw new Error(`Config: HTTP ${r.status}`); return r.json(); }), 60e3, 'Loading the model config');
+    const promptResponse = await fetch(`${modelBaseUrl}/haitham-voice-prompt.bin`, { cache: 'no-store' });
+    if (!promptResponse.ok) throw new Error(`Haitham voice prompt: HTTP ${promptResponse.status}`);
+    const promptBuffer = await promptResponse.arrayBuffer();
+    if (promptBuffer.byteLength !== 8 * 98 * 2) throw new Error(`Invalid Haitham voice prompt size: ${promptBuffer.byteLength} bytes`);
+    const promptView = new DataView(promptBuffer);
+    fixedVoiceTokens = new Int32Array(8 * 98);
+    for (let i = 0; i < fixedVoiceTokens.length; i++) fixedVoiceTokens[i] = promptView.getUint16(i * 2, true);
 
     postMessage({ type: 'progress', stage: 'loading', phase: 'tokenizer', detail: 'Loading tokenizer...' });
     tokenizer = await withTimeout(loadTokenizer(`${modelBaseUrl}/tokenizer.json`), 120e3, 'Loading the tokenizer');
@@ -644,11 +653,7 @@ async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, l
       return r.json();
     };
     const manifests = adapter && await Promise.all([manifest(ENGINE_FILES.main), manifest(ENGINE_FILES.decoder)])
-      .catch((e) => {
-        if (lowMemory) throw e;
-        console.warn('[init] No engine files, using ONNX Runtime:', e.message);
-        return null;
-      });
+      .catch((e) => { throw e; });
     if (manifests) {
       // The voice encoder is not part of this: it's only needed to clone a new
       // voice and is loaded on first use (ensureEncoder)
@@ -658,19 +663,13 @@ async function init({ modelBaseUrl, forceCPU = false, confirmDownload = false, l
         await loadEngine(adapter, man, source, decMan, decSource);
       } catch (e) {
         releaseEngine();
-        if (lowMemory) throw e;
-        console.warn('[init] The engine failed, falling back to ONNX Runtime:', e.message);
+        throw e;
       }
     }
-    if (engine) {
-      onGpu = true;
-      // The ONNX models of earlier versions aren't needed where the engine runs
-      await caches.delete(CACHE_NAME).catch(() => {});
-      await postReady(modelBaseUrl, 'engine', `${url(ENGINE_FILES.encoder)}.bin`);
-      return;
-    }
-    if (adapter) downloadOk = false; // agreed to the engine's download, not to ONNX Runtime's (asked again)
-    await initOrt(modelBaseUrl, forceCPU, confirmDownload);
+    if (!engine) throw new Error('The Haitham WebGPU engine did not initialize.');
+    onGpu = true;
+    await postReady(modelBaseUrl, 'engine', null);
+    return;
   } catch (err) {
     postMessage({ type: 'error', code: errorCode(err), message: `Init failed: ${err.message}` });
   }
@@ -758,12 +757,8 @@ async function initOrt(modelBaseUrl, forceCPU, confirmDownload) {
 
 // Ready, with whether cloning a voice will need the encoder download first
 async function postReady(modelBaseUrl, backend, encoderUrl) {
-  const encoderInfo = await inspectFile(await caches.open(CACHE_NAME), encoderUrl).catch(() => null);
-  modelBase = modelBaseUrl; // from here on the encoder can be fetched (fetchEncoder)
-  postMessage({
-    type: 'ready', backend, encoderAvailable: true,
-    encoderCached: !!encoderInfo?.complete, encoderBytes: encoderInfo?.size || null,
-  });
+  modelBase = modelBaseUrl;
+  postMessage({ type: 'ready', backend, encoderAvailable: false, encoderCached: false, encoderBytes: null });
 }
 
 // ─── Voice encoder (loaded on first use) ────────────────────────────────────
@@ -918,14 +913,17 @@ async function synthesize(params) {
     // Use seeded PRNG for deterministic output when seed is provided
     rng = seed != null ? mulberry32(seed) : Math.random;
     const C = config.num_audio_codebook;
+    if (!fixedVoiceTokens || fixedVoiceTokens.length !== C * 98) throw new Error('The fixed Haitham voice prompt is unavailable.');
+    const voiceTokens = fixedVoiceTokens;
+    const voiceRefText = FIXED_REF_TEXT;
 
     // Resolve reference tokens for voice cloning:
     // 1. pre-encoded tokens (cached voice / chunk chaining) — no encoder needed
     // 2. raw PCM + encoder
     // 3. raw PCM without encoder — warn and proceed uncloned
     let refAudioTokens = null;
-    if (refTokens && refTokens.length >= C) {
-      refAudioTokens = expandTokens(refTokens, C);
+    if (voiceTokens && voiceTokens.length >= C) {
+      refAudioTokens = expandTokens(voiceTokens, C);
       postMessage({ type: 'progress', stage: 'encoding', detail: `Using cached voice (${refAudioTokens[0].length} tokens)` });
     } else if (refAudio && await ensureEncoder()) {
       postMessage({ type: 'progress', stage: 'encoding', detail: 'Encoding reference audio...' });
@@ -942,8 +940,8 @@ async function synthesize(params) {
     // whenever either half is missing.
     // refRateTokens: a chained reference's token count without the headroom
     // below, so headroom never makes the following chunks slower.
-    const estRefText = refAudioTokens && refText ? addEndPunctuation(refText) : null; // like upstream's prompt
-    const estRefTokens = refAudioTokens ? (refRateTokens ?? refAudioTokens[0].length) : null;
+    const estRefText = refAudioTokens ? addEndPunctuation(voiceRefText) : null; // fixed Haitham prompt
+    const estRefTokens = refAudioTokens ? refAudioTokens[0].length : null;
     const estimate = estimateTargetTokens(text, estRefText, estRefTokens, speed);
     // Short texts get headroom: the estimate scales with text length, the
     // slowdown at the end of a sentence doesn't, and short outputs ran out of
@@ -953,10 +951,9 @@ async function synthesize(params) {
 
     postMessage({ type: 'progress', stage: 'preparing', detail: `Target: ${numTargetTokens} tokens` });
 
-    const refInfo = refAudioTokens && autoGender && !instruct ? await referenceInfo(refAudioTokens, C, knownRefInfo) : null;
     const inputs = await prepareInferenceInputs(text, numTargetTokens, tokenizer, config, {
-      lang, instruct: instruct ?? genderInstruct(refInfo?.pitch), refText: refAudioTokens ? refText : null, refAudioTokens,
-      denoise,
+      lang, instruct: null, refText: voiceRefText, refAudioTokens,
+      denoise: false,
     });
 
     let tokens;
