@@ -1000,8 +1000,28 @@ async function synthesize(params) {
 
 let jobQueue = Promise.resolve();
 
+async function checkStoredModel(modelBaseUrl) {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const base = modelBaseUrl.replace(/\\/$/, '');
+    const modelFiles = await Promise.all([
+      inspectFile(cache, `${base}/haitham-omnivoice.bin`),
+      inspectFile(cache, `${base}/engine/decoder-f32.bin`),
+    ]);
+    const tokenizerCache = await caches.open(TOKENIZER_CACHE);
+    const tokenizerStored = !!(await tokenizerCache.match(`${base}/tokenizer.json`));
+    return modelFiles.every(file => file.complete) && tokenizerStored;
+  } catch (err) {
+    console.warn('[model-check] Could not inspect saved model:', err);
+    return false;
+  }
+}
+
 async function handleMessage(msg) {
-  if (msg.type === 'delete-model') {
+  if (msg.type === 'check-model') {
+    const complete = await checkStoredModel(msg.modelBaseUrl);
+    postMessage({ type: 'model-status', complete });
+  } else if (msg.type === 'delete-model') {
     try {
       releaseEngine();
       try { audioEncoder?.destroy?.(); } catch {}
