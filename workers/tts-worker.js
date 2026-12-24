@@ -1001,7 +1001,19 @@ async function synthesize(params) {
 let jobQueue = Promise.resolve();
 
 async function handleMessage(msg) {
-  if (msg.type === 'init') {
+  if (msg.type === 'delete-model') {
+    try {
+      releaseEngine();
+      try { audioEncoder?.destroy?.(); } catch {}
+      audioEncoder = null;
+      await Promise.all([caches.delete(CACHE_NAME), caches.delete(TOKENIZER_CACHE), caches.delete('transformers-cache')]);
+      await clearDisk();
+      config = tokenizer = fixedVoiceTokens = null;
+      postMessage({ type: 'model-deleted' });
+    } catch (err) {
+      postMessage({ type: 'error', code: 'delete-failed', message: `Could not remove model files: ${err.message}` });
+    }
+  } else if (msg.type === 'init') {
     await init(msg);
   } else if (msg.type === 'synthesize') {
     activeJobId = msg.jobId ?? null;
