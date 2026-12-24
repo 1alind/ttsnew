@@ -1,10 +1,15 @@
 const MODEL_BASE_URL = 'https://huggingface.co/nobies/haitham-vocoloco/resolve/main';
+const HISTORY_LIMIT = 10;
+const DB_NAME = 'haitham-tts-history';
+const DB_VERSION = 1;
+const STORE_NAME = 'generations';
 const worker = new Worker('./workers/tts-worker.js?v=5', { type: 'module' });
 const $ = (id) => document.getElementById(id);
 const textInput = $('text');
 const generateButton = $('generate');
 const installButton = $('install-model');
 const removeButton = $('remove-model');
+const clearHistoryButton = $('clear-history');
 const status = $('status');
 const progress = $('progress');
 const audio = $('audio');
@@ -12,10 +17,13 @@ const download = $('download');
 const speed = $('speed');
 const speedLabel = $('speed-label');
 const quality = $('quality');
+const historyList = $('history-list');
+const historyCount = $('history-count');
 let ready = false;
 let generating = false;
 let modelBusy = false;
 let audioUrl = null;
+let historyDb = null;
 
 function setStatus(message) { status.textContent = message; }
 function setProgress(value) {
@@ -51,6 +59,124 @@ function setModelBusy(value) {
   installButton.disabled = value;
   removeButton.disabled = value;
 }
+function openHistoryDb() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('This browser does not support local generation history.'));
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Could not open local history storage.'));
+  });
+}
+function historyRequest(mode, action) {
+  return new Promise((resolve, reject) => {
+    if (!historyDb) return reject(new Error('History storage is unavailable.'));
+    const tx = historyDb.transaction(STORE_NAME, mode);
+    const request = action(tx.objectStore(STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('History storage operation failed.'));
+    tx.onabort = () => reject(tx.error || new Error('History storage transaction failed.'));
+  });
+}
+async function getHistory() {
+  const items = await historyRequest('readonly', store => store.getAll());
+  return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+function formatDate(timestamp) {
+  try { return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
+  catch { return new Date(timestamp).toLocaleString(); }
+}
+function setAudioBlob(blob, filename) {
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = URL.createObjectURL(blob);
+  audio.src = audioUrl;
+  audio.hidden = false;
+  audio.load();
+  download.href = audioUrl;
+  download.download = filename;
+  download.textContent = 'Download WAV';
+  download.hidden = false;
+}
+async function renderHistory() {
+  try {
+    const items = await getHistory();
+    historyCount.textContent = items.length + ' / ' + HISTORY_LIMIT + ' saved';
+    historyList.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'history-empty';
+      empty.textContent = 'Your generated audio will appear here. Up to 10 generations are saved on this device.';
+      historyList.append(empty);
+      return;
+    }
+    for (const item of items) {
+      const card = document.createElement('article');
+      card.className = 'history-item';
+      const text = document.createElement('div');
+      text.className = 'history-text';
+      text.textContent = item.text || 'Generated speech';
+      const meta = document.createElement('div');
+      meta.className = 'history-meta';
+      meta.textContent = formatDate(item.createdAt);
+      const actions = document.createElement('div');
+      actions.className = 'history-actions';
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.textContent = 'Play';
+      play.addEventListener('click', () => {
+        setAudioBlob(item.blob, item.filename || 'haitham-speech.wav');
+        audio.play().catch(() => setStatus('Press play on the audio player to listen.'));
+      });
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.textContent = 'Download';
+      save.addEventListener('click', () => {
+        const url = URL.createObjectURL(item.blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = item.filename || 'haitham-speech.wav';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'delete-one';
+      remove.textContent = 'Delete';
+      remove.addEventListener('click', async () => {
+        try {
+          await historyRequest('readwrite', store => store.delete(item.id));
+          await renderHistory();
+        } catch (error) { setStatus('Could not delete this generation: ' + error.message); }
+      });
+      actions.append(play, save, remove);
+      card.append(text, meta, actions);
+      historyList.append(card);
+    }
+  } catch (error) {
+    historyCount.textContent = 'Unavailable';
+    historyList.textContent = 'Generation history is unavailable in this browser. You can still generate and download audio.';
+  }
+}
+async function saveGeneration(blob, text) {
+  const item = {
+    id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()),
+    createdAt: Date.now(),
+    text,
+    blob,
+    filename: 'haitham-' + new Date().toISOString().replace(/[:.]/g, '-') + '.wav'
+  };
+  await historyRequest('readwrite', store => store.put(item));
+  const items = await getHistory();
+  for (const old of items.slice(HISTORY_LIMIT)) {
+    await historyRequest('readwrite', store => store.delete(old.id));
+  }
+  await renderHistory();
+}
 function initializeModel() {
   if (modelBusy || ready) return;
   setModelBusy(true);
@@ -77,6 +203,15 @@ removeButton.addEventListener('click', () => {
   setStatus('Removing downloaded model files…');
   worker.postMessage({ type: 'delete-model' });
 });
+clearHistoryButton.addEventListener('click', async () => {
+  if (!historyDb) { setStatus('Generation history is unavailable.'); return; }
+  if (!window.confirm('Delete all 10-or-fewer saved generations from this device?')) return;
+  try {
+    await historyRequest('readwrite', store => store.clear());
+    await renderHistory();
+    setStatus('Generation history cleared.');
+  } catch (error) { setStatus('Could not clear history: ' + error.message); }
+});
 speed.addEventListener('input', () => { speedLabel.textContent = Number(speed.value).toFixed(2) + '×'; });
 generateButton.addEventListener('click', () => {
   if (generating) { worker.postMessage({ type: 'cancel' }); setStatus('Cancelling…'); return; }
@@ -91,7 +226,7 @@ generateButton.addEventListener('click', () => {
     autoGender: false, instruct: null
   });
 });
-worker.onmessage = ({ data: msg }) => {
+worker.onmessage = async ({ data: msg }) => {
   if (msg.type === 'model-status') {
     if (msg.complete) {
       installButton.hidden = true;
@@ -104,9 +239,7 @@ worker.onmessage = ({ data: msg }) => {
     return;
   }
   if (msg.type === 'storage-persistence') {
-    if (!msg.persisted) {
-      setStatus('Browser may still clear saved files automatically. Check site storage settings.');
-    }
+    if (!msg.persisted) setStatus('Browser may still clear saved files automatically. Check site storage settings.');
     return;
   }
   if (msg.type === 'progress') {
@@ -122,11 +255,14 @@ worker.onmessage = ({ data: msg }) => {
   }
   if (msg.type === 'audio') {
     const blob = pcmToWav(msg.pcm, msg.sampleRate || 24000);
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    audioUrl = URL.createObjectURL(blob);
-    audio.src = audioUrl; audio.hidden = false; audio.load();
-    download.href = audioUrl; download.download = 'haitham-speech.wav'; download.hidden = false;
+    setAudioBlob(blob, 'haitham-speech.wav');
     setGenerating(false); finishProgress(); setStatus('Speech generated.');
+    try {
+      await saveGeneration(blob, textInput.value.trim());
+      setStatus('Speech generated and saved to your 10-item history.');
+    } catch (error) {
+      setStatus('Speech generated, but could not save it to history. You can still download it. ' + error.message);
+    }
     return;
   }
   if (msg.type === 'cancelled') {
@@ -151,8 +287,16 @@ worker.onerror = (event) => {
 };
 installButton.hidden = true;
 setStatus('Checking for a saved model…');
+openHistoryDb().then(db => {
+  historyDb = db;
+  renderHistory();
+}).catch(() => {
+  historyList.textContent = 'Local history is not supported here. You can still generate and download audio.';
+  historyCount.textContent = 'Unavailable';
+});
 worker.postMessage({ type: 'check-model', modelBaseUrl: MODEL_BASE_URL });
 window.addEventListener('beforeunload', () => {
   worker.terminate();
   if (audioUrl) URL.revokeObjectURL(audioUrl);
+  if (historyDb) historyDb.close();
 });
