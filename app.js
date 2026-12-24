@@ -1,5 +1,5 @@
 const MODEL_BASE_URL = 'https://huggingface.co/nobies/haitham-vocoloco/resolve/main';
-const worker = new Worker('./workers/tts-worker.js?v=4', { type: 'module' });
+const worker = new Worker('./workers/tts-worker.js?v=5', { type: 'module' });
 const $ = (id) => document.getElementById(id);
 const textInput = $('text');
 const generateButton = $('generate');
@@ -100,6 +100,12 @@ worker.onmessage = ({ data: msg }) => {
     } else {
       installButton.hidden = false;
       setStatus('Model not downloaded. Click “Download model” when you are ready.');
+    }
+    return;
+  }
+  if (msg.type === 'storage-persistence') {
+    if (!msg.persisted) {
+      setStatus('Browser may still clear saved files automatically. Check site storage settings.');
     }
     return;
   }
